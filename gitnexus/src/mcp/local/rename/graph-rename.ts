@@ -336,14 +336,28 @@ export async function planGraphRename(
     before.graph,
     new Set([...LINKABLE_LABELS, ...definitions.map((def) => def.type)]),
   );
+  // The graph has the lines of a Go struct field, while its definition is anchored on
+  // the whole struct. The line of the name identifies a field inside that range.
+  const isAtSymbolLines = (def: SymbolDefinition): boolean => {
+    const range = def.declarationRange;
+    const startLine = definitionIdPosition(def.nodeId, def.filePath)?.line ?? range?.startLine;
+    const endLine = symbol.endLine ?? range?.endLine;
+    if (startLine === symbol.startLine && range?.endLine === endLine) return true;
+    return (
+      range !== undefined &&
+      endLine !== undefined &&
+      def.type === 'Property' &&
+      def.nameRange?.startLine === symbol.startLine &&
+      range.startLine <= symbol.startLine &&
+      endLine <= range.endLine
+    );
+  };
   const targetDefs = definitions.filter((def) => {
-    const position = definitionIdPosition(def.nodeId, def.filePath);
     if (
       def.filePath !== symbol.filePath ||
       canonical(simpleQualifiedName(def) ?? '', { definition: def }) !==
         canonical(symbol.name, { definition: def }) ||
-      (position?.line ?? def.declarationRange?.startLine) !== symbol.startLine ||
-      (symbol.endLine !== undefined && def.declarationRange?.endLine !== symbol.endLine) ||
+      !isAtSymbolLines(def) ||
       resolveDefGraphId(def.filePath, def, nodeLookup) !== targetNode.id
     )
       return false;
