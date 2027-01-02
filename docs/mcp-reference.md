@@ -179,10 +179,14 @@ and the returned matches may be incomplete.
 `context` keeps up to 30 rows per reference query. A query may cover several kinds of
 references, and a section can combine several queries. If a query returns more than
 30 rows, `truncated: true` and `truncated_sections` identify which lists
-were cut (`incoming`, `outgoing`, `typed_properties`). To see more callers, page through
+were cut (`incoming`, `outgoing`, `typed_properties`, `chain`). To see more callers, page through
 `impact` with `limit` and `offset`. It leaves out test files unless you set
 `includeTests: true`, and calls that were matched only by a global name.
 Use `cypher` to get every indexed `CALLS` edge.
+
+With `chain_depth`, `context` and `query` keep up to 50 symbols per direction in each layer of
+`chain`. A cut layer has `truncated: true`, and the layers after it continue only from the
+symbols it lists.
 
 The `query`, `context`, and `impact` tools accept an optional positive-integer `maxTokens` argument. It bounds the complete formatted MCP response, including hints and error text, using a deterministic four-UTF-8-bytes-per-token estimate.
 

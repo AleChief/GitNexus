@@ -1,0 +1,30 @@
+{
+  "language": "go",
+  "description": "Rename a function that is the value of a struct field of the same name; the key of the composite literal names the field and stays.",
+  "categories": ["function", "composite-literal", "homonyms"],
+  "target": {
+    "name": "Run",
+    "kind": "Function",
+    "file": "model.go"
+  },
+  "newName": "Execute",
+  "expect": {
+    "status": "success",
+    "edits": 3
+  },
+  "edges": [
+    {
+      "type": "CALLS",
+      "from": {
+        "name": "Start",
+        "kind": "Function",
+        "file": "model.go"
+      },
+      "to": {
+        "name": "Run",
+        "kind": "Function",
+        "file": "model.go"
+      }
+    }
+  ]
+}

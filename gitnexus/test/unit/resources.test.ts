@@ -196,6 +196,15 @@ describe('readResource', () => {
     expect(result).toContain('my-project');
   });
 
+  it.each([
+    ['my "quoted" repo', 'C:\\Users\\me\\repo'],
+    ['2048', '/srv/a: b/#1'],
+  ])('lists the repository %s with its path as YAML strings', async (name, path) => {
+    const repo = { name, path, indexedAt: '2024-01-01', lastCommit: 'abc1234' };
+    const result = await readResource('gitnexus://repos', createMockBackend({ repos: [repo] }));
+    expect(load(result)).toMatchObject({ repos: [{ name, path }] });
+  });
+
   it('returns empty message when no repos', async () => {
     const backend = createMockBackend({ repos: [] });
     const result = await readResource('gitnexus://repos', backend);
@@ -258,6 +267,26 @@ describe('readResource', () => {
     expect(result).toContain('/process/{name}: Process trace by name or ID');
   });
 
+  it.each(['test-project', '2048', 'a: b'])('returns the context of %s as YAML', async (name) => {
+    const backend = createMockBackend({
+      context: {
+        projectName: name,
+        stats: { fileCount: 10, functionCount: 50, communityCount: 3, processCount: 5 },
+      },
+    });
+    const result = await readResource('gitnexus://repo/test/context', backend);
+    expect(load(result)).toMatchObject({
+      project: name,
+      stats: { files: 10 },
+      tools_available: expect.arrayContaining([
+        { rename: expect.stringContaining('dry_run: false') },
+      ]),
+      resources_available: expect.arrayContaining([
+        { [`gitnexus://repo/${encodeURIComponent(name)}/cluster/{name}`]: 'Module details' },
+      ]),
+    });
+  });
+
   it('returns error when context has no codebase loaded', async () => {
     const backend = createMockBackend({ context: null });
     const result = await readResource('gitnexus://repo/test-project/context', backend);
@@ -270,6 +299,40 @@ describe('readResource', () => {
     expect(result).toContain('GitNexus Graph Schema');
     expect(result).toContain('CALLS');
     expect(result).toContain('IMPORTS');
+  });
+
+  it('returns the graph schema as YAML', async () => {
+    const schema = load(await readResource('gitnexus://repo/any/schema', createMockBackend()));
+    expect(schema).toMatchObject({
+      relationships: expect.arrayContaining([{ ACCESSES: expect.stringContaining("'write'") }]),
+      pdg_layers: expect.arrayContaining([{ CDG: expect.any(String) }]),
+      example_queries: { find_callers: expect.stringContaining('MATCH') },
+    });
+  });
+
+  it('keeps module members whose name is not a plain YAML string', async () => {
+    const names = ['#clamp', '*next', 'null', 'operator: ()'];
+    const backend = createMockBackend({
+      clusterDetail: {
+        cluster: { heuristicLabel: 'Box "A"', symbolCount: names.length },
+        members: names.map((name) => ({ name, type: 'Method', filePath: 'src/[id]/box.ts' })),
+      },
+    });
+    const detail = load(await readResource('gitnexus://repo/test/cluster/Box', backend));
+    expect(detail).toMatchObject({
+      module: 'Box "A"',
+      members: names.map((name) => ({ name, file: 'src/[id]/box.ts' })),
+    });
+  });
+
+  it.each(['cluster', 'process'])('returns the error of a missing %s as YAML', async (kind) => {
+    const error = `No ${kind}: 'a: b' not found`;
+    const backend = createMockBackend({
+      clusterDetail: { error },
+      processDetail: { error },
+    });
+    const result = await readResource(`gitnexus://repo/test/${kind}/x`, backend);
+    expect(load(result)).toEqual({ error });
   });
 
   it('routes gitnexus://repo/{name}/clusters correctly', async () => {

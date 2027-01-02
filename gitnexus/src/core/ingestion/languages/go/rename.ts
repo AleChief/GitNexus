@@ -1,5 +1,5 @@
 import type Parser from 'tree-sitter';
-import { SupportedLanguages, type NameClaim } from 'gitnexus-shared';
+import { SupportedLanguages, type NameClaim, type TypeRef } from 'gitnexus-shared';
 import type { RenameOccurrence, RenameProvider, RenameSource } from '../../rename-provider.js';
 import {
   createTreeSitterRenameSource,
@@ -51,8 +51,79 @@ const parseSource = createTreeSitterRenameSource({
   reference,
 });
 
+const declaredTypes = new WeakMap<Parser.Tree, ReadonlyMap<string, Parser.SyntaxNode>>();
+
+/** What a type that is declared in the same file stands for. A struct keeps its own name. */
+function declaredType(type: Parser.SyntaxNode | null, tree: Parser.Tree): Parser.SyntaxNode | null {
+  let types = declaredTypes.get(tree);
+  if (!types) {
+    const specs = tree.rootNode.namedChildren
+      .filter((child) => child.type === 'type_declaration')
+      .flatMap((child) => child.namedChildren);
+    types = new Map(
+      specs.flatMap((spec) => {
+        const name = spec.childForFieldName('name');
+        const value = spec.childForFieldName('type');
+        return name && value && value.type !== 'struct_type' ? [[name.text, value]] : [];
+      }),
+    );
+    declaredTypes.set(tree, types);
+  }
+  const seen = new Set<string>();
+  while (type?.type === 'type_identifier' && !seen.has(type.text)) {
+    seen.add(type.text);
+    type = types.get(type.text) ?? type;
+  }
+  return type;
+}
+
+/**
+ * The named type whose field a composite literal key can write: `Order` in `Order{Price: 1}`
+ * and in `[]*Order{{Price: 1}}`. Empty when the type cannot be read from the file, undefined
+ * when the name is not a key or is an ordinary expression, as in a map.
+ */
+function literalKeyType(node: Parser.SyntaxNode, tree: Parser.Tree): string | undefined {
+  const isKey = (element: Parser.SyntaxNode | null) =>
+    element?.parent?.type === 'keyed_element' &&
+    element.parent.childForFieldName('key')?.id === element.id;
+  let element = node.parent;
+  if (element?.type !== 'literal_element' || !isKey(element)) return undefined;
+  // An inner literal without a type takes the element type of the literal around it.
+  const sides: ('key' | 'value')[] = [];
+  let body = element.parent?.parent ?? null;
+  while (body && body.parent?.type !== 'composite_literal') {
+    element = body.parent;
+    sides.unshift(isKey(element) ? 'key' : 'value');
+    body = (element?.parent?.type === 'keyed_element' ? element.parent : element)?.parent ?? null;
+  }
+  let type = declaredType(body?.parent?.childForFieldName('type') ?? null, tree);
+  for (const side of sides) {
+    type = type?.childForFieldName(type.type === 'map_type' ? side : 'element') ?? null;
+    if (type?.type === 'pointer_type') type = type.namedChild(0);
+    type = declaredType(type, tree);
+  }
+  if (type?.type === 'generic_type') type = type.childForFieldName('type');
+  if (type?.type === 'type_identifier' || type?.type === 'qualified_type') return type.text;
+  return type && /^(?:map|slice|array|implicit_length_array|struct)_type$/.test(type.type)
+    ? undefined
+    : '';
+}
+
+/** A receiver spelling that no Go name can have. It is typed in `withLexicalClaims`. */
+const literalReceiver = (type: string): string => `${type}{}`;
+
 function withLexicalClaims(source: RenameSource): RenameSource {
   const parameters = new Map<string, NameClaim[]>();
+  const literals = new Map<string, Map<string, TypeRef>>();
+  for (const { node, referenceSite } of source.occurrences) {
+    const rawName =
+      node && source.tree && referenceSite?.explicitReceiver && literalKeyType(node, source.tree);
+    if (!rawName) continue;
+    const scope = referenceSite.inScope;
+    const types = literals.get(scope) ?? new Map<string, TypeRef>();
+    types.set(literalReceiver(rawName), { rawName, declaredAtScope: scope, source: 'annotation' });
+    literals.set(scope, types);
+  }
   for (const occurrence of source.occurrences) {
     if (occurrence.role !== 'binding' || !occurrence.node) continue;
     const scope = innermostRenameScope(source.parsed, occurrence.node);
@@ -88,7 +159,7 @@ function withLexicalClaims(source: RenameSource): RenameSource {
               continue;
             claims.push({
               name,
-              range: def.nameRange ?? def.declarationRange,
+              range: def.declarationRange,
               kind: 'binding',
               purpose: 'value',
               ...(scope.kind === 'Module'
@@ -102,7 +173,8 @@ function withLexicalClaims(source: RenameSource): RenameSource {
                   }),
             });
           }
-        return { ...scope, nameClaims: claims };
+        const typeBindings = new Map([...scope.typeBindings, ...(literals.get(scope.id) ?? [])]);
+        return { ...scope, nameClaims: claims, typeBindings };
       }),
     },
   };
@@ -127,6 +199,17 @@ function reference(node: Parser.SyntaxNode, source: RenameSource) {
   const inScope = innermostRenameScope(source.parsed, node);
   if (!inScope) return undefined;
   const range = nodeRange(node);
+  // A key of a struct literal names a field and never the function or variable of that name.
+  const literalType = source.tree && literalKeyType(node, source.tree);
+  if (literalType !== undefined)
+    return {
+      name: node.text,
+      nameRange: range,
+      atRange: range,
+      inScope,
+      kind: 'write' as const,
+      explicitReceiver: { name: literalReceiver(literalType) },
+    };
   return {
     name: node.text,
     nameRange: range,

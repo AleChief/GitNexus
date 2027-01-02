@@ -336,14 +336,28 @@ export async function planGraphRename(
     before.graph,
     new Set([...LINKABLE_LABELS, ...definitions.map((def) => def.type)]),
   );
+  // The graph has the lines of a Go struct field, while its definition is anchored on
+  // the whole struct. The line of the name identifies a field inside that range.
+  const isAtSymbolLines = (def: SymbolDefinition): boolean => {
+    const range = def.declarationRange;
+    const startLine = definitionIdPosition(def.nodeId, def.filePath)?.line ?? range?.startLine;
+    const endLine = symbol.endLine ?? range?.endLine;
+    if (startLine === symbol.startLine && range?.endLine === endLine) return true;
+    return (
+      range !== undefined &&
+      endLine !== undefined &&
+      def.type === 'Property' &&
+      def.nameRange?.startLine === symbol.startLine &&
+      range.startLine <= symbol.startLine &&
+      endLine <= range.endLine
+    );
+  };
   const targetDefs = definitions.filter((def) => {
-    const position = definitionIdPosition(def.nodeId, def.filePath);
     if (
       def.filePath !== symbol.filePath ||
       canonical(simpleQualifiedName(def) ?? '', { definition: def }) !==
         canonical(symbol.name, { definition: def }) ||
-      (position?.line ?? def.declarationRange?.startLine) !== symbol.startLine ||
-      (symbol.endLine !== undefined && def.declarationRange?.endLine !== symbol.endLine) ||
+      !isAtSymbolLines(def) ||
       resolveDefGraphId(def.filePath, def, nodeLookup) !== targetNode.id
     )
       return false;
@@ -1070,17 +1084,28 @@ function matchDefinitions(
     const position = declarationPosition(def);
     const source = files.get(def.filePath);
     if (!position || !source) continue;
-    const offset = relocate(
-      edits.get(def.filePath) ?? NO_EDITS,
-      offsetOf(source, position.line, position.column),
-    );
+    const fileEdits = edits.get(def.filePath) ?? NO_EDITS;
+    const offset = relocate(fileEdits, offsetOf(source, position.line, position.column));
     const atPosition = candidates.get(`${def.filePath}:${def.type}:${offset}`);
-    // Synthetic accessors share their property's range but remain distinct
-    // declarations. Their signatures survive renaming and distinguish them.
+    const updatedSource = updated.get(def.filePath);
+    const nameOffset =
+      def.nameRange &&
+      relocate(fileEdits, offsetOf(source, def.nameRange.startLine, def.nameRange.startCol));
+    // Names declared together (`let a, b`, Go struct fields) share one range, so
+    // their own positions distinguish them. Synthetic accessors share their
+    // property's range and name too. Their signatures survive renaming.
     const group =
       atPosition && atPosition.length > 1
         ? atPosition.filter(
             (candidate) =>
+              nameOffset ===
+                (updatedSource &&
+                  candidate.nameRange &&
+                  offsetOf(
+                    updatedSource,
+                    candidate.nameRange.startLine,
+                    candidate.nameRange.startCol,
+                  )) &&
               candidate.parameterCount === def.parameterCount &&
               candidate.requiredParameterCount === def.requiredParameterCount &&
               JSON.stringify(candidate.parameterTypes) === JSON.stringify(def.parameterTypes),

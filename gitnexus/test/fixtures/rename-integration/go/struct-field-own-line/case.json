@@ -1,0 +1,32 @@
+{
+  "language": "go",
+  "description": "Rename a field declared on its own line of a struct, with its composite literal and cross-package write; keep the same-named field of another struct.",
+  "categories": ["public-field", "cross-package", "homonyms"],
+  "target": {
+    "name": "Price",
+    "kind": "Property",
+    "file": "shop/shop.go",
+    "startLine": 3
+  },
+  "newName": "Cost",
+  "expect": {
+    "status": "success",
+    "edits": 4
+  },
+  "edges": [
+    {
+      "type": "ACCESSES",
+      "from": {
+        "name": "Total",
+        "kind": "Function",
+        "file": "shop/shop.go"
+      },
+      "to": {
+        "name": "Price",
+        "kind": "Property",
+        "file": "shop/shop.go",
+        "startLine": 3
+      }
+    }
+  ]
+}
