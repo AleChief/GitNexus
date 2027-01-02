@@ -274,6 +274,31 @@ describe('context/query route + chain enrichment', () => {
     ]);
   });
 
+  it.each([
+    [50, undefined],
+    [51, ['chain']],
+  ])(
+    'context({chain_depth:1}) with %i callers reports cut sections %j',
+    async (count, sections) => {
+      const callers = Array.from({ length: count }, (_, i) => ({
+        ...CALLER,
+        uid: `Function:src/a.ts:caller${i}`,
+        name: `caller${i}`,
+      }));
+      vi.mocked(executeParameterized).mockImplementation(async (_db, query, params) => {
+        if (isUidLookup(params)) return [HANDLER];
+        return params.frontier && query.includes('MATCH (caller)') ? [...callers] : [];
+      });
+
+      const result = await backend.callTool('context', { uid: HANDLER.id, chain_depth: 1 });
+
+      expect(result.chain[0].upstream).toHaveLength(50);
+      expect(result.chain[0].truncated).toBe(sections && true);
+      expect(result.truncated).toBe(sections && true);
+      expect(result.truncated_sections).toEqual(sections);
+    },
+  );
+
   it('query process includes route/method/routes and is_entry_point when enrichment rows exist', async () => {
     (backend as any).bm25Search = vi.fn().mockResolvedValue({
       results: [
@@ -321,6 +346,27 @@ describe('context/query route + chain enrichment', () => {
     const entry = result.process_symbols.find((s: { id: string }) => s.id === HANDLER.id);
     expect(entry).toBeDefined();
     expect(entry.is_entry_point).toBe(true);
+  });
+
+  it('query({chain_depth:1}) marks a cut layer of a process chain', async () => {
+    (backend as any).bm25Search = vi.fn().mockResolvedValue({
+      results: [{ ...HANDLER, nodeId: HANDLER.id }],
+      ftsUsed: true,
+    });
+    (backend as any).semanticSearch = vi.fn().mockResolvedValue([]);
+    const graph = mockGraph({
+      processRows: [{ nodeId: HANDLER.id, pid: 'Process:login', entryPointId: HANDLER.id }],
+    });
+    const callers = Array.from({ length: 51 }, (_, i) => ({ ...CALLER, uid: `${CALLER.uid}${i}` }));
+    vi.mocked(executeParameterized).mockImplementation(async (db, query, params) =>
+      params.frontier && query.includes('MATCH (caller)') ? [...callers] : graph(db, query, params),
+    );
+
+    const result = await backend.callTool('query', { search_query: 'login', chain_depth: 1 });
+
+    const [layer] = result.processes[0].chain;
+    expect(layer.upstream).toHaveLength(50);
+    expect(layer.truncated).toBe(true);
   });
 
   it('query({chain_depth:1}) attaches per-process chain from the entry symbol', async () => {
