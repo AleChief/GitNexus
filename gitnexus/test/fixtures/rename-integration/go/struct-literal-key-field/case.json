@@ -1,0 +1,17 @@
+{
+  "language": "go",
+  "description": "Rename a struct field with its keys in composite literals, also where the literal takes its type from a slice, a map or a named slice; keep the keys of another struct and of a map.",
+  "categories": ["public-field", "composite-literal", "homonyms"],
+  "target": {
+    "name": "Price",
+    "kind": "Property",
+    "file": "model.go",
+    "startLine": 2
+  },
+  "newName": "Cost",
+  "expect": {
+    "status": "success",
+    "edits": 5
+  },
+  "edges": []
+}
