@@ -1,0 +1,41 @@
+name: svc
+on:
+  push:
+    branches: ["ci/svc"]
+permissions:
+  contents: read
+jobs:
+  t:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [quality, unit 1/2, unit 2/2, integration 1/3, integration 2/3, integration 3/3, changed, base]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PART: ${{ matrix.part }}
+      BASE: 237edd67
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 30}
+      - if: matrix.part == 'base'
+        run: git checkout $BASE -- gitnexus/src
+      - uses: actions/setup-go@v5
+        with: {go-version: '1.23', cache: false}
+      - uses: ./.github/actions/setup-gitnexus
+        with: {build: 'true'}
+      - working-directory: gitnexus
+        run: node --import tsx scripts/ensure-fts.ts
+      - if: matrix.part == 'quality'
+        run: |
+          npm ci --ignore-scripts
+          git diff --name-only --diff-filter=d $BASE HEAD~1 > /tmp/files
+          npx prettier --check --ignore-unknown $(cat /tmp/files)
+          npx eslint $(grep '\.ts$' /tmp/files | grep '^gitnexus/')
+          cd gitnexus && npx tsc --noEmit && npm run typecheck:tests
+      - if: startsWith(matrix.part, 'unit') || startsWith(matrix.part, 'integration')
+        working-directory: gitnexus
+        run: set -- $PART; npx vitest run test/$1 --shard=$2
+      - if: matrix.part == 'changed' || matrix.part == 'base'
+        working-directory: gitnexus
+        run: npx vitest run $(git diff --name-only --diff-filter=d $BASE HEAD~1 -- 'test/**/*.test.ts' | sed 's#^gitnexus/##') rename
