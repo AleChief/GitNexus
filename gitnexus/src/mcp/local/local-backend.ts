@@ -8674,7 +8674,7 @@ export class LocalBackend {
         role: 'from',
         message: `Found ${atLeast}${fromOutcome.total} symbols matching '${params.from}'${showing}. Disambiguate with --from-uid.`,
         ...fields,
-        candidates: fromOutcome.candidates,
+        candidates: fromOutcome.candidates.map((c) => ({ ...c, type: shownKind(c) })),
       };
     }
 
@@ -8698,7 +8698,7 @@ export class LocalBackend {
         role: 'to',
         message: `Found ${atLeast}${toOutcome.total} symbols matching '${params.to}'${showing}. Disambiguate with --to-uid.`,
         ...fields,
-        candidates: toOutcome.candidates,
+        candidates: toOutcome.candidates.map((c) => ({ ...c, type: shownKind(c) })),
       };
     }
 
